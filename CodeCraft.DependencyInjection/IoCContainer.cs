@@ -16,7 +16,7 @@ namespace CodeCraft.DependencyInjection
             => container.ContainsKey(key);
 
         /// <summary>
-        /// Use [] operator to simplify code writting, and wrapped those of <see cref="container"/> dictionary.
+        /// Use [] operator to simplify code writing, and wrapped those of <see cref="container"/> dictionary.
         /// </summary>
         /// <param name="key">
         /// The key of the value to get or set.</param>

@@ -1,12 +1,6 @@
-﻿using System;
-using System.Linq;
-using System.Reflection;
+﻿using System.Reflection;
 
-using CodeCraft.DependencyInjection;
-
-using Microsoft.VisualStudio.TestTools.UnitTesting;
-
-namespace IoCTests
+namespace CodeCraft.DependencyInjection.UnitTests
 {
     [TestClass]
     public class SimpleIoCRetrieves
@@ -91,10 +85,9 @@ namespace IoCTests
 
         [TestMethod]
         [TestCategory("Register Instance")]
-        [ExpectedException(typeof(ArgumentNullException))]
         public void SimpleCase_TryRegisterNullInstance()
         {
-            IoC.Instance.RegisterInstance<ITest>(null, "A");
+            Assert.ThrowsExactly<ArgumentNullException>(() => IoC.Instance.RegisterInstance<ITest>(null, "A"));
         }
 
         [TestMethod]
@@ -135,14 +128,17 @@ namespace IoCTests
             var bMain = container.Resolve<IMain>("B");
             Assert.IsNotNull(bMain);
             Assert.AreEqual("ATest Instances", bMain.ToString());
-
         }
 
-        public FieldInfo[] GetFieldInfo(Type type)
+        static public FieldInfo[] GetFieldInfo(Type type)
         {
             if (type.Equals(typeof(object)))
-                return new FieldInfo[] { };
-            return type.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Concat(GetFieldInfo(type.BaseType)).ToArray();
+                return [];
+            return
+            [
+                .. type.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic),
+                .. GetFieldInfo(type.BaseType),
+            ];
 
         }
 

@@ -1,21 +1,17 @@
-﻿using System;
-using System.Diagnostics;
-using System.IO;
-using CodeCraft.DependencyInjection;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
+﻿using System.Diagnostics;
 
-namespace IoCTests
+namespace CodeCraft.DependencyInjection.UnitTests
 {
 
     public interface IMyDisposable : IDisposable
-    { 
+    {
     }
     public abstract class MyDisplosable : IMyDisposable
     {
-    
+
         #region IDisposable Support
         private bool disposedValue = false; // To detect redundant calls
-        private StreamReader Stream = new StreamReader(new MemoryStream());
+        private readonly StreamReader Stream = new(new MemoryStream());
         protected virtual void Dispose(bool disposing)
         {
             if (!disposedValue)
@@ -50,22 +46,21 @@ namespace IoCTests
         }
         #endregion
 
-    } 
+    }
 
-    public class MyDisposableA : MyDisplosable 
+    public class MyDisposableA : MyDisplosable
     {
 
 
     }
-    public class MyDisposableB : MyDisplosable 
+    public class MyDisposableB : MyDisplosable
     {
 
 
     }
     [TestClass]
     public class DisposableClass
-    { 
-        
+    {
         [TestMethod]
         public void DisposeTest()
         {
@@ -77,12 +72,10 @@ namespace IoCTests
         }
 
         [TestMethod]
-        [ExpectedException(typeof(IocException))]
         public void ExceptionWithUnknownIntefaceOrKey()
         {
             IoC.Instance.RegisterType<IMyDisposable, MyDisposableA>();
-            var t = IoC.Instance.Resolve<IMyDisposable>("Test");
+            Assert.ThrowsExactly<IocException>(() => IoC.Instance.Resolve<IMyDisposable>("Test"));
         }
-
     }
 }

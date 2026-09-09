@@ -1,8 +1,7 @@
-﻿using System;
-using System.Collections.Generic;
-
-using CodeCraft.DependencyInjection.Relfection;
+﻿using CodeCraft.DependencyInjection.Relfection;
 using CodeCraft.DependencyInjection.Validator;
+using System;
+using System.Collections.Generic;
 
 namespace CodeCraft.DependencyInjection
 {

@@ -1,8 +1,4 @@
-﻿using System;
-using CodeCraft.DependencyInjection;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
-
-namespace IoCTests
+﻿namespace CodeCraft.DependencyInjection.UnitTests
 {
     [TestClass]
     public class IocAttributes
@@ -24,10 +20,8 @@ namespace IoCTests
 
         public class Main : IMain
         {
-#pragma warning disable 0649
             [Injection("A")]
-            private ITest Tester;
-#pragma warning restore 0649
+            private readonly ITest Tester;
 
             [Injection("A", InjectionType.Singleton)]
             public ITest TesterSingleton { get; private set; }
