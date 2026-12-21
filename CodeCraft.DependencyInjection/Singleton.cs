@@ -5,11 +5,12 @@
     /// Common code for creation and retrieve instance is here
     /// </summary>
     /// <typeparam name="T">object </typeparam>
-    public abstract class Singleton<T> : SingletonCollectionBase where T : new()
+    public abstract class Singleton<T> : SingletonCollectionBase
+        where T : new()
     {
         /// <summary>
         /// Retrieve or Create new single instance of T object.
         /// </summary>
-        public static T Instance => (T)instances.GetOrAdd(typeof(T), new T());
+        public static T Instance => (T)instances.GetOrAdd(typeof(T), _ => new T());
     }
 }

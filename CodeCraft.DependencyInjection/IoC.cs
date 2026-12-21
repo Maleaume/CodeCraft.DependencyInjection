@@ -1,7 +1,10 @@
 ﻿using CodeCraft.DependencyInjection.Relfection;
 using CodeCraft.DependencyInjection.Validator;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 
 namespace CodeCraft.DependencyInjection
 {
@@ -10,6 +13,12 @@ namespace CodeCraft.DependencyInjection
         private readonly IConsistencyValidator ConcistencyValidator = new ConsistencyValidator();
         private readonly IoCContainer LazyImplementations = new IoCContainer();
         private readonly IInjectedMemberService InjectedMemberService = new InjectedMembersService();
+
+        // Keys registered as singleton. Any other key gives a new instance on injection.
+        private readonly ConcurrentDictionary<ContainerKey, bool> SingletonKeys = new ConcurrentDictionary<ContainerKey, bool>();
+
+        [ThreadStatic]
+        private static HashSet<Type> resolving;
 
         public bool IsRegister<Interface>(string name = "default")
         {
@@ -27,6 +36,14 @@ namespace CodeCraft.DependencyInjection
                 Name = name
             };
 
+        public void RegisterSingleton<Interface, Implementation>(string name = "default")
+            where Interface : class
+            where Implementation : class
+        {
+            RegisterType<Interface, Implementation>(name);
+            SingletonKeys[GenerateRegisterKey<Interface>(name)] = true;
+        }
+
         public void RegisterType<Interface, Implementation>(string name = "default")
             where Interface : class
             where Implementation : class
@@ -35,6 +52,7 @@ namespace CodeCraft.DependencyInjection
 
             var registerKey = GenerateRegisterKey<Interface>(name);
             LazyImplementations[registerKey] = (typeof(Implementation), CreateLazyInstance<Interface>(name));
+            SingletonKeys.TryRemove(registerKey, out _);
         }
 
         private Lazy<object> CreateLazyInstance<Interface>(string name)
@@ -63,25 +81,82 @@ namespace CodeCraft.DependencyInjection
 
         private object Instanciate(Type implementation)
         {
-            object instance;
-            // var constructor = implementation.GetConstructors()[0];
-            //  ParameterInfo[] constructorParameters = constructor.GetParameters();
-            // if (constructorParameters.Length == 0)
-            instance = Activator.CreateInstance(implementation);
-            /* else
-             {
-                 var parameters = new List<object>(constructorParameters.Length);
-                 foreach (var parameterInfo in constructorParameters)
-                 {
-                     var registerParamKey = GenerateRegisterKey(parameterInfo.ParameterType, registerKey.Name);
-                     parameters.Add(ResolveNewInstance(registerParamKey));
-                 }
-                 instance = constructor.Invoke(parameters.ToArray());
-             }*/
+            var instance = Construct(implementation);
             // Dependencies By Injection.
-            SetInjectedFields(instance, implementation);
-            SetInjectedProperties(instance, implementation);
+            ResolveDependencies(implementation, () =>
+            {
+                SetInjectedFields(instance, implementation);
+                SetInjectedProperties(instance, implementation);
+                return instance;
+            });
             return instance;
+        }
+
+        private object Construct(Type implementation)
+        {
+            var constructor = SelectConstructor(implementation);
+            if (constructor == null || constructor.GetParameters().Length == 0)
+                return Activator.CreateInstance(implementation);
+
+            var arguments = ResolveDependencies(implementation,
+                () => constructor.GetParameters().Select(ResolveParameter).ToArray());
+            return constructor.Invoke(arguments);
+        }
+
+        /// <summary>
+        /// Order: [InjectionConstructor], then the parameterless one (previous behavior),
+        /// then the only public constructor.
+        /// </summary>
+        private static ConstructorInfo SelectConstructor(Type implementation)
+        {
+            var constructors = implementation.GetConstructors();
+
+            var marked = constructors.Where(c => c.IsDefined(typeof(InjectionConstructorAttribute), false)).ToArray();
+            if (marked.Length > 1)
+                throw new IocException($"{implementation.FullName} has several [InjectionConstructor] constructors.");
+            if (marked.Length == 1) return marked[0];
+
+            var parameterless = constructors.FirstOrDefault(c => c.GetParameters().Length == 0);
+            if (parameterless != null || implementation.IsValueType) return parameterless;
+
+            if (constructors.Length == 1) return constructors[0];
+
+            throw new IocException(constructors.Length == 0
+                ? $"{implementation.FullName} has no public constructor."
+                : $"{implementation.FullName} has several constructors: mark one with [InjectionConstructor].");
+        }
+
+        private object ResolveParameter(ParameterInfo parameter)
+        {
+            var attribute = parameter.GetCustomAttribute<InjectionAttribute>() ?? new InjectionAttribute();
+            var key = GenerateRegisterKey(parameter.ParameterType, attribute.Name);
+
+            // An optional parameter keeps its default value when nothing is registered for it.
+            if (parameter.HasDefaultValue && !LazyImplementations.IsRegistered(key))
+                return parameter.DefaultValue;
+
+            if (!parameter.ParameterType.IsInterface)
+                throw new IocException($"Cannot inject parameter '{parameter.Name}' of {parameter.Member.DeclaringType.FullName}: {parameter.ParameterType.Name} is not an interface.");
+
+            return Resolve(attribute.InjectionType, key);
+        }
+
+        /// <summary>
+        /// Fails with a readable exception on circular dependencies, instead of a StackOverflow.
+        /// </summary>
+        private static TResult ResolveDependencies<TResult>(Type implementation, Func<TResult> resolve)
+        {
+            if (resolving == null) resolving = new HashSet<Type>();
+            if (!resolving.Add(implementation))
+                throw new IocException($"Circular dependency detected on {implementation.FullName}.");
+            try
+            {
+                return resolve();
+            }
+            finally
+            {
+                resolving.Remove(implementation);
+            }
         }
 
         private object Resolve(InjectionType injectionType, ContainerKey key)
@@ -90,6 +165,8 @@ namespace CodeCraft.DependencyInjection
             {
                 case InjectionType.Singleton: return Resolve(key);
                 case InjectionType.NewInstance: return ResolveNewInstance(key);
+                case InjectionType.Registered:
+                    return SingletonKeys.ContainsKey(key) ? Resolve(key) : ResolveNewInstance(key);
                 default: throw new ArgumentException();
             }
         }
@@ -105,11 +182,8 @@ namespace CodeCraft.DependencyInjection
 
         private object ResolveNewInstance(ContainerKey registerKey)
         {
-            object instance = Instanciate(registerKey);
-            var implementation = LazyImplementations[registerKey].ImplementationType;
-            SetInjectedFields(instance, implementation);
-            SetInjectedProperties(instance, implementation);
-            return instance;
+            // Instanciate already injects fields and properties.
+            return Instanciate(registerKey);
         }
 
         void SetInjectedFields(object instance, Type implementation)
@@ -135,7 +209,9 @@ namespace CodeCraft.DependencyInjection
         public void RegisterInstance<Interface>(Interface implementation, string name = "default")
         {
             if (Equals(implementation, default(Interface))) throw new ArgumentNullException("implementation", "Implementation cannot be null");
-            RegisterInstance(implementation, GenerateRegisterKey<Interface>(name));
+            var registerKey = GenerateRegisterKey<Interface>(name);
+            RegisterInstance(implementation, registerKey);
+            SingletonKeys[registerKey] = true;
         }
 
         private void RegisterInstance<Interface>(Interface implementation, ContainerKey registerKey)
@@ -151,6 +227,7 @@ namespace CodeCraft.DependencyInjection
         private void RemoveInstance(ContainerKey registerKey)
         {
             LazyImplementations.Remove(registerKey);
+            SingletonKeys.TryRemove(registerKey, out _);
         }
     }
 }
